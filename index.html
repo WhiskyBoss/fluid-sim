@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>流體模擬 Fluid Sim — Navier–Stokes 穩定流體</title>
+<meta name="description" content="Jos Stam 穩定流體（Stable Fluids）Navier–Stokes 即時模擬：半拉格朗日平流、擴散、壓力投影、渦度侷限。在畫布上拖曳注入彩色染料與外力。">
+<style>
+:root{--bg:#0b0e17;--panel:#141a2b;--panel2:#1b2338;--text:#e8ecf6;--muted:#9aa7c2;--accent:#38bdf8;--accent2:#a78bfa;--border:#26314d;--radius:14px}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei","Noto Sans TC",sans-serif;line-height:1.55}
+a{color:var(--accent)}
+.wrap{max-width:1060px;margin:0 auto;padding:16px 14px 28px}
+header h1{font-size:clamp(1.45rem,4.5vw,2.1rem);margin:.2em 0 .1em;letter-spacing:.02em}
+header h1 .grad{background:linear-gradient(90deg,#38bdf8,#a78bfa,#f472b6);-webkit-background-clip:text;background-clip:text;color:transparent}
+.sub{color:var(--muted);margin:.1em 0 14px;font-size:.95rem}
+.layout{display:grid;grid-template-columns:1fr;gap:14px}
+@media(min-width:860px){.layout{grid-template-columns:minmax(0,1fr) 290px}}
+.stage{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:10px}
+canvas#view{display:block;width:100%;aspect-ratio:1/1;max-height:72vh;margin:0 auto;background:#05070d;border-radius:10px;touch-action:none;cursor:crosshair}
+.hint{color:var(--muted);font-size:.85rem;text-align:center;margin:8px 2px 2px}
+.panel{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:14px}
+.panel h2{font-size:1rem;margin:.1em 0 .7em;color:var(--accent)}
+.ctrl{margin:0 0 13px}
+.ctrl label{display:flex;justify-content:space-between;font-size:.88rem;color:var(--muted);margin-bottom:4px}
+.ctrl label b{color:var(--text);font-variant-numeric:tabular-nums;font-weight:600}
+input[type=range]{width:100%;accent-color:var(--accent);height:28px;margin:0}
+.btnrow{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 4px}
+button{background:var(--panel2);color:var(--text);border:1px solid var(--border);border-radius:999px;padding:9px 15px;font-size:.9rem;cursor:pointer;min-height:40px}
+button:hover{border-color:var(--accent)}
+button[aria-pressed=true]{background:var(--accent);color:#04121f;border-color:var(--accent);font-weight:700}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.stat{background:var(--panel2);border:1px solid var(--border);border-radius:10px;padding:8px 10px}
+.stat .k{font-size:.72rem;color:var(--muted)}
+.stat .v{font-size:1.02rem;font-weight:700;font-variant-numeric:tabular-nums}
+.about{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:14px 16px;margin-top:14px;font-size:.92rem;color:#cdd6ea}
+.about h2{font-size:1rem;color:var(--accent);margin:.1em 0 .5em}
+.about code{background:var(--panel2);padding:1px 6px;border-radius:6px;font-size:.85em}
+footer{color:var(--muted);font-size:.8rem;text-align:center;margin-top:20px;line-height:1.7}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<h1>🌊 <span class="grad">流體模擬</span> Fluid Sim</h1>
+<p class="sub">Jos Stam「穩定流體（Stable Fluids）」Navier–Stokes 求解器 — 在畫布上按住拖曳，注入彩色染料與推力，看渦流捲動、擴散與混合。</p>
+</header>
+
+<div class="layout">
+<section class="stage">
+<canvas id="view" width="640" height="640" aria-label="流體模擬畫布，拖曳注入染料"></canvas>
+<p class="hint">👆 滑鼠／手指拖曳：注入染料＋外力（拖得越快，推力越強）</p>
+</section>
+
+<aside class="panel" aria-label="控制面板">
+<h2>🎛️ 參數</h2>
+<div class="ctrl"><label>黏滯係數 Viscosity <b id="v-visc"></b></label>
+<input type="range" id="s-visc" min="0" max="100" value="12"></div>
+<div class="ctrl"><label>渦度侷限 Vorticity <b id="v-vort"></b></label>
+<input type="range" id="s-vort" min="0" max="100" value="45"></div>
+<div class="ctrl"><label>染料消散 Dissipation <b id="v-diss"></b></label>
+<input type="range" id="s-diss" min="0" max="100" value="18"></div>
+<div class="ctrl"><label>推力強度 Force <b id="v-force"></b></label>
+<input type="range" id="s-force" min="10" max="300" value="120"></div>
+<div class="btnrow">
+<button id="b-pause" aria-pressed="false">⏸️ 暫停</button>
+<button id="b-splat">🎆 隨機噴濺</button>
+<button id="b-clear">🧹 清除</button>
+<button id="b-vec" aria-pressed="false">➡️ 速度向量</button>
+</div>
+<div class="stats">
+<div class="stat"><div class="k">格點 Grid</div><div class="v" id="st-grid">—</div></div>
+<div class="stat"><div class="k">平均散度 |∇·u|</div><div class="v" id="st-div">—</div></div>
+<div class="stat"><div class="k">動能 Kinetic</div><div class="v" id="st-ke">—</div></div>
+<div class="stat"><div class="k">染料總量 Dye</div><div class="v" id="st-dye">—</div></div>
+</div>
+</aside>
+</div>
+
+<section class="about">
+<h2>🧮 演算法說明</h2>
+<p>本頁實作 Jos Stam 1999 年的 <b>Stable Fluids</b> 方法，在 <code>96×96</code> 格點上求解不可壓縮 Navier–Stokes 方程
+<code>∂u/∂t = −(u·∇)u + ν∇²u − ∇p/ρ + f</code>，且 <code>∇·u = 0</code>。每一步依序：</p>
+<ol>
+<li><b>加外力</b>：拖曳注入速度與 RGB 染料（splat）。</li>
+<li><b>擴散 Diffusion</b>：以 Jacobi 迭代解隱式擴散 <code>(I − νΔt∇²)u = u₀</code>，無條件穩定。</li>
+<li><b>平流 Advection</b>：半拉格朗日（semi-Lagrangian）回溯特徵線、雙線性插值取樣，因此大步長也不會爆掉。</li>
+<li><b>渦度侷限 Vorticity Confinement</b>：補回數值耗散吃掉的小渦流，讓捲動更生動。</li>
+<li><b>壓力投影 Projection</b>：解 Poisson 方程 <code>∇²p = ∇·u</code> 後減去壓力梯度，使速度場無散度（體積守恆）。</li>
+</ol>
+<p>染料以同樣的平流方式被速度場搬運並逐漸消散；邊界為封閉牆面（速度法向分量為零）。</p>
+</section>
+
+<footer>
+<p>免責聲明：本網站為非營利教育／資訊用途的互動模擬，採簡化數值模型與低解析度格點，結果僅供學習與娛樂參考，不代表真實流體力學的精確預測，亦不構成任何專業工程建議。</p>
+<p>Fluid Sim · Stable Fluids (Jos Stam) · 純前端運算，不上傳任何資料</p>
+</footer>
+</div>
+
+<script>
+"use strict";
+(function(){
+/* ---------- Stable fluids solver (Jos Stam) ---------- */
+var N = 96;                 /* interior grid resolution (capped for performance) */
+var SIZE = (N + 2) * (N + 2);
+function IX(i, j){ return i + (N + 2) * j; }
+
+var u  = new Float32Array(SIZE), v  = new Float32Array(SIZE);
+var u0 = new Float32Array(SIZE), v0 = new Float32Array(SIZE);
+var dyeR = new Float32Array(SIZE), dyeG = new Float32Array(SIZE), dyeB = new Float32Array(SIZE);
+var dyeR0 = new Float32Array(SIZE), dyeG0 = new Float32Array(SIZE), dyeB0 = new Float32Array(SIZE);
+var p = new Float32Array(SIZE), div = new Float32Array(SIZE), curl = new Float32Array(SIZE);
+
+var params = {
+  viscosity: 0.00012,   /* diffusion coefficient */
+  vorticity: 18,        /* vorticity confinement strength */
+  dissipation: 0.985,   /* dye multiplier per step (1 = never fades) */
+  force: 120,           /* pointer force scale */
+  iterations: 20        /* Jacobi iterations */
+};
+var paused = false, showVectors = false, hue = Math.random();
+
+function setBnd(b, x){
+  var i;
+  for (i = 1; i <= N; i++){
+    x[IX(0, i)]     = b === 1 ? -x[IX(1, i)] : x[IX(1, i)];
+    x[IX(N + 1, i)] = b === 1 ? -x[IX(N, i)] : x[IX(N, i)];
+    x[IX(i, 0)]     = b === 2 ? -x[IX(i, 1)] : x[IX(i, 1)];
+    x[IX(i, N + 1)] = b === 2 ? -x[IX(i, N)] : x[IX(i, N)];
+  }
+  x[IX(0, 0)]         = 0.5 * (x[IX(1, 0)] + x[IX(0, 1)]);
+  x[IX(0, N + 1)]     = 0.5 * (x[IX(1, N + 1)] + x[IX(0, N)]);
+  x[IX(N + 1, 0)]     = 0.5 * (x[IX(N, 0)] + x[IX(N + 1, 1)]);
+  x[IX(N + 1, N + 1)] = 0.5 * (x[IX(N, N + 1)] + x[IX(N + 1, N)]);
+}
+
+/* Implicit diffusion via Jacobi iteration: (I - a*laplacian) x = x0 */
+function diffuse(b, x, x0, diff, dt){
+  var a = dt * diff * N * N, i, j, k, idx;
+  if (a <= 0){ x.set(x0); setBnd(b, x); return; }
+  for (k = 0; k < params.iterations; k++){
+    for (j = 1; j <= N; j++) for (i = 1; i <= N; i++){
+      idx = IX(i, j);
+      x[idx] = (x0[idx] + a * (x[IX(i-1,j)] + x[IX(i+1,j)] + x[IX(i,j-1)] + x[IX(i,j+1)])) / (1 + 4 * a);
+    }
+    setBnd(b, x);
+  }
+}
+
+/* Semi-Lagrangian advection: trace back along velocity, bilinear sample */
+function advect(b, d, d0, uu, vv, dt){
+  var dt0 = dt * N, i, j, idx;
+  for (j = 1; j <= N; j++) for (i = 1; i <= N; i++){
+    idx = IX(i, j);
+    var x = i - dt0 * uu[idx], y = j - dt0 * vv[idx];
+    if (x < 0.5) x = 0.5; if (x > N + 0.5) x = N + 0.5;
+    if (y < 0.5) y = 0.5; if (y > N + 0.5) y = N + 0.5;
+    var i0 = Math.floor(x), i1 = i0 + 1, j0 = Math.floor(y), j1 = j0 + 1;
+    var s1 = x - i0, s0 = 1 - s1, t1 = y - j0, t0 = 1 - t1;
+    d[idx] = s0 * (t0 * d0[IX(i0,j0)] + t1 * d0[IX(i0,j1)])
+           + s1 * (t0 * d0[IX(i1,j0)] + t1 * d0[IX(i1,j1)]);
+  }
+  setBnd(b, d);
+}
+
+/* Pressure projection: make velocity divergence-free */
+function project(uu, vv, pp, dv){
+  var i, j, k, idx, h = 1 / N;
+  for (j = 1; j <= N; j++) for (i = 1; i <= N; i++){
+    idx = IX(i, j);
+    dv[idx] = -0.5 * h * (uu[IX(i+1,j)] - uu[IX(i-1,j)] + vv[IX(i,j+1)] - vv[IX(i,j-1)]);
+    pp[idx] = 0;
+  }
+  setBnd(0, dv); setBnd(0, pp);
+  for (k = 0; k < params.iterations; k++){
+    for (j = 1; j <= N; j++) for (i = 1; i <= N; i++){
+      idx = IX(i, j);
+      pp[idx] = (dv[idx] + pp[IX(i-1,j)] + pp[IX(i+1,j)] + pp[IX(i,j-1)] + pp[IX(i,j+1)]) / 4;
+    }
+    setBnd(0, pp);
+  }
+  for (j = 1; j <= N; j++) for (i = 1; i <= N; i++){
+    idx = IX(i, j);
+    uu[idx] -= 0.5 * (pp[IX(i+1,j)] - pp[IX(i-1,j)]) / h;
+    vv[idx] -= 0.5 * (pp[IX(i,j+1)] - pp[IX(i,j-1)]) / h;
+  }
+  setBnd(1, uu); setBnd(2, vv);
+}
+
+/* Vorticity confinement: re-inject small-scale swirl lost to dissipation */
+function vorticityConfinement(dt){
+  var eps = params.vorticity;
+  if (eps <= 0) return;
+  var i, j, idx;
+  for (j = 1; j <= N; j++) for (i = 1; i <= N; i++){
+    idx = IX(i, j);
+    curl[idx] = 0.5 * ((v[IX(i+1,j)] - v[IX(i-1,j)]) - (u[IX(i,j+1)] - u[IX(i,j-1)]));
+  }
+  setBnd(0, curl);
+  for (j = 2; j < N; j++) for (i = 2; i < N; i++){
+    idx = IX(i, j);
+    var gx = 0.5 * (Math.abs(curl[IX(i+1,j)]) - Math.abs(curl[IX(i-1,j)]));
+    var gy = 0.5 * (Math.abs(curl[IX(i,j+1)]) - Math.abs(curl[IX(i,j-1)]));
+    var len = Math.sqrt(gx * gx + gy * gy) + 1e-5;
+    gx /= len; gy /= len;
+    u[idx] += dt * eps * gy * curl[idx] * 0.01;
+    v[idx] -= dt * eps * gx * curl[idx] * 0.01;
+  }
+  setBnd(1, u); setBnd(2, v);
+}
+
+function swap(a, b){ var t = a; return [b, t]; }
+
+function velocityStep(dt){
+  /* diffuse */
+  var s;
+  s = swap(u, u0); u = s[0]; u0 = s[1];
+  s = swap(v, v0); v = s[0]; v0 = s[1];
+  diffuse(1, u, u0, params.viscosity, dt);
+  diffuse(2, v, v0, params.viscosity, dt);
+  project(u, v, p, div);
+  /* advect */
+  s = swap(u, u0); u = s[0]; u0 = s[1];
+  s = swap(v, v0); v = s[0]; v0 = s[1];
+  advect(1, u, u0, u0, v0, dt);
+  advect(2, v, v0, u0, v0, dt);
+  vorticityConfinement(dt);
+  project(u, v, p, div);
+}
+
+function densityStep(dt){
+  var s;
+  s = swap(dyeR, dyeR0); dyeR = s[0]; dyeR0 = s[1];
+  s = swap(dyeG, dyeG0); dyeG = s[0]; dyeG0 = s[1];
+  s = swap(dyeB, dyeB0); dyeB = s[0]; dyeB0 = s[1];
+  advect(0, dyeR, dyeR0, u, v, dt);
+  advect(0, dyeG, dyeG0, u, v, dt);
+  advect(0, dyeB, dyeB0, u, v, dt);
+  var d = params.dissipation, i;
+  if (d < 1) for (i = 0; i < SIZE; i++){ dyeR[i] *= d; dyeG[i] *= d; dyeB[i] *= d; }
+}
+
+function step(dt){
+  dt = (typeof dt === "number" && dt > 0) ? Math.min(dt, 0.05) : 0.016;
+  velocityStep(dt);
+  densityStep(dt);
+}
+
+/* Inject dye + force in a gaussian splat. x,y in grid coords (1..N). */
+function splat(gx, gy, dx, dy, color, radius){
+  radius = radius || 4;
+  var r = Math.ceil(radius * 2), i, j;
+  for (j = Math.floor(gy - r); j <= gy + r; j++){
+    if (j < 1 || j > N) continue;
+    for (i = Math.floor(gx - r); i <= gx + r; i++){
+      if (i < 1 || i > N) continue;
+      var ddx = i - gx, ddy = j - gy;
+      var fall = Math.exp(-(ddx * ddx + ddy * ddy) / (radius * radius));
+      var idx = IX(i, j);
+      u[idx] += dx * fall;
+      v[idx] += dy * fall;
+      if (color){
+        dyeR[idx] += color[0] * fall;
+        dyeG[idx] += color[1] * fall;
+        dyeB[idx] += color[2] * fall;
+      }
+    }
+  }
+}
+
+function hsv(h, s, val){
+  var i = Math.floor(h * 6), f = h * 6 - i;
+  var pp = val * (1 - s), q = val * (1 - f * s), t = val * (1 - (1 - f) * s);
+  switch (i % 6){
+    case 0: return [val, t, pp]; case 1: return [q, val, pp];
+    case 2: return [pp, val, t]; case 3: return [pp, q, val];
+    case 4: return [t, pp, val]; default: return [val, pp, q];
+  }
+}
+
+function randomSplats(count){
+  count = count || 6;
+  for (var k = 0; k < count; k++){
+    var gx = 8 + Math.random() * (N - 16), gy = 8 + Math.random() * (N - 16);
+    var ang = Math.random() * Math.PI * 2, mag = 2.5 + Math.random() * 4;
+    hue = (hue + 0.13 + Math.random() * 0.2) % 1;
+    splat(gx, gy, Math.cos(ang) * mag, Math.sin(ang) * mag, hsv(hue, 0.85, 1.6), 5);
+  }
+}
+
+function clear(){
+  [u, v, u0, v0, dyeR, dyeG, dyeB, dyeR0, dyeG0, dyeB0, p, div, curl]
+    .forEach(function(a){ a.fill(0); });
+}
+
+function meanDivergence(){
+  var sum = 0, i, j, h = 1 / N;
+  for (j = 1; j <= N; j++) for (i = 1; i <= N; i++){
+    var idx = IX(i, j);
+    sum += Math.abs((u[IX(i+1,j)] - u[IX(i-1,j)] + v[IX(i,j+1)] - v[IX(i,j-1)]) * 0.5 / h);
+  }
+  return sum / (N * N);
+}
+function kineticEnergy(){
+  var sum = 0, i;
+  for (i = 0; i < SIZE; i++) sum += u[i] * u[i] + v[i] * v[i];
+  return sum / (N * N);
+}
+function totalDye(){
+  var sum = 0, i;
+  for (i = 0; i < SIZE; i++) sum += dyeR[i] + dyeG[i] + dyeB[i];
+  return sum;
+}
+function maxSpeed(){
+  var m = 0, i;
+  for (i = 0; i < SIZE; i++){ var s = Math.abs(u[i]) + Math.abs(v[i]); if (s > m) m = s; }
+  return m;
+}
+
+/* ---------- Rendering (graceful fallback when canvas unavailable) ---------- */
+var canvas = document.getElementById("view");
+var ctx = null, off = null, offCtx = null, img = null;
+try { ctx = canvas && canvas.getContext ? canvas.getContext("2d") : null; } catch (e) { ctx = null; }
+if (ctx){
+  try {
+    off = document.createElement("canvas"); off.width = N; off.height = N;
+    offCtx = off.getContext("2d");
+    img = offCtx && offCtx.createImageData ? offCtx.createImageData(N, N) : null;
+    if (!img) offCtx = null;
+  } catch (e) { offCtx = null; img = null; }
+}
+function render(){
+  if (!ctx || !offCtx || !img) return;
+  var data = img.data, i, j, o = 0;
+  for (j = 1; j <= N; j++) for (i = 1; i <= N; i++){
+    var idx = IX(i, j);
+    data[o++] = Math.min(255, dyeR[idx] * 255);
+    data[o++] = Math.min(255, dyeG[idx] * 255);
+    data[o++] = Math.min(255, dyeB[idx] * 255);
+    data[o++] = 255;
+  }
+  offCtx.putImageData(img, 0, 0);
+  var W = canvas.width, H = canvas.height;
+  ctx.imageSmoothingEnabled = true;
+  ctx.fillStyle = "#05070d"; ctx.fillRect(0, 0, W, H);
+  ctx.drawImage(off, 0, 0, W, H);
+  if (showVectors){
+    ctx.strokeStyle = "rgba(255,255,255,0.55)"; ctx.lineWidth = 1;
+    ctx.beginPath();
+    var stepG = 6;
+    for (j = stepG; j <= N; j += stepG) for (i = stepG; i <= N; i += stepG){
+      var id2 = IX(i, j), x = i / N * W, y = j / N * H;
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + u[id2] * 14, y + v[id2] * 14);
+    }
+    ctx.stroke();
+  }
+}
+
+/* ---------- Pointer interaction ---------- */
+var pointer = { down: false, x: 0, y: 0 };
+function toGrid(e){
+  var r = canvas.getBoundingClientRect();
+  var cx = (e.clientX - r.left) / Math.max(1, r.width);
+  var cy = (e.clientY - r.top) / Math.max(1, r.height);
+  return { gx: cx * N, gy: cy * N, nx: cx, ny: cy };
+}
+if (canvas && canvas.addEventListener){
+  canvas.addEventListener("pointerdown", function(e){
+    pointer.down = true;
+    var g = toGrid(e); pointer.x = g.gx; pointer.y = g.gy;
+    hue = (hue + 0.07) % 1;
+    splat(g.gx, g.gy, 0, 0, hsv(hue, 0.85, 1.4), 4);
+    if (canvas.setPointerCapture) try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+    e.preventDefault();
+  });
+  canvas.addEventListener("pointermove", function(e){
+    if (!pointer.down) return;
+    var g = toGrid(e);
+    var dx = g.gx - pointer.x, dy = g.gy - pointer.y;
+    pointer.x = g.gx; pointer.y = g.gy;
+    hue = (hue + 0.004) % 1;
+    var f = params.force / 60;
+    splat(g.gx, g.gy, dx * f, dy * f, hsv(hue, 0.85, 1.1), 4);
+    e.preventDefault();
+  });
+  ["pointerup", "pointercancel", "pointerleave"].forEach(function(t){
+    canvas.addEventListener(t, function(){ pointer.down = false; });
+  });
+}
+
+/* ---------- UI wiring ---------- */
+function $(id){ return document.getElementById(id); }
+function syncLabels(){
+  $("v-visc").textContent = params.viscosity.toFixed(5);
+  $("v-vort").textContent = Math.round(params.vorticity);
+  $("v-diss").textContent = params.dissipation.toFixed(3);
+  $("v-force").textContent = Math.round(params.force);
+  $("st-grid").textContent = N + "×" + N;
+}
+function bindSlider(id, fn){
+  var el = $(id);
+  if (el) el.addEventListener("input", function(){ fn(parseFloat(el.value)); syncLabels(); });
+}
+bindSlider("s-visc", function(val){ params.viscosity = val * 0.00001; });
+bindSlider("s-vort", function(val){ params.vorticity = val * 0.6; });
+bindSlider("s-diss", function(val){ params.dissipation = 1 - val * 0.0008; });
+bindSlider("s-force", function(val){ params.force = val; });
+
+var btnPause = $("b-pause");
+if (btnPause) btnPause.addEventListener("click", function(){
+  paused = !paused;
+  btnPause.textContent = paused ? "▶️ 繼續" : "⏸️ 暫停";
+  btnPause.setAttribute("aria-pressed", String(paused));
+});
+var btnSplat = $("b-splat");
+if (btnSplat) btnSplat.addEventListener("click", function(){ randomSplats(7); });
+var btnClear = $("b-clear");
+if (btnClear) btnClear.addEventListener("click", function(){ clear(); render(); });
+var btnVec = $("b-vec");
+if (btnVec) btnVec.addEventListener("click", function(){
+  showVectors = !showVectors;
+  btnVec.setAttribute("aria-pressed", String(showVectors));
+  render();
+});
+
+/* initialise params from slider defaults */
+params.viscosity = 12 * 0.00001;
+params.vorticity = 45 * 0.6;
+params.dissipation = 1 - 18 * 0.0008;
+params.force = 120;
+syncLabels();
+randomSplats(5);
+
+/* ---------- Main loop (pauses when tab hidden) ---------- */
+var last = 0, frame = 0, rafId = null;
+function loop(ts){
+  rafId = requestAnimationFrame(loop);
+  if (paused || document.hidden){ last = ts; return; }
+  var dt = last ? Math.min((ts - last) / 1000, 0.033) : 0.016;
+  last = ts;
+  step(dt);
+  render();
+  if (++frame % 15 === 0){
+    $("st-div").textContent = meanDivergence().toFixed(3);
+    $("st-ke").textContent = kineticEnergy().toFixed(4);
+    $("st-dye").textContent = Math.round(totalDye());
+  }
+}
+if (typeof requestAnimationFrame === "function" && ctx){
+  rafId = requestAnimationFrame(loop);
+} else {
+  render();
+}
+
+/* ---------- Test hook ---------- */
+window.__app = {
+  N: N, IX: IX, params: params,
+  step: step, splat: splat, clear: clear, randomSplats: randomSplats,
+  project: function(){ project(u, v, p, div); },
+  diffuse: diffuse, advect: advect, setBnd: setBnd,
+  vorticityConfinement: vorticityConfinement,
+  meanDivergence: meanDivergence, kineticEnergy: kineticEnergy,
+  totalDye: totalDye, maxSpeed: maxSpeed, hsv: hsv,
+  get u(){ return u; }, get v(){ return v; },
+  get dyeR(){ return dyeR; }, get dyeG(){ return dyeG; }, get dyeB(){ return dyeB; },
+  get paused(){ return paused; },
+  setPaused: function(val){ paused = !!val; },
+  setParams: function(o){ for (var k in o) params[k] = o[k]; syncLabels(); }
+};
+})();
+</script>
+</body>
+</html>
